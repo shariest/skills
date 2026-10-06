@@ -47,6 +47,9 @@ set "IM_NOT_AI_PLUGIN=humanize-korean@im-not-ai"
 set "ECC_PACKAGE=ecc-universal@2.2.1"
 set "ECC_PLUGIN=ecc@ecc"
 set "OUROBOROS_INSTALLER_URL=https://raw.githubusercontent.com/Q00/ouroboros/main/scripts/install.ps1"
+rem This repository's own skill. The skills CLI keeps the skill under .agents\skills, which is a junction to
+rem .claude\skills when claude exists, so this path works for every agent layout.
+set "ISSUE_TRACKER_SCRIPT=%USERPROFILE%\.agents\skills\issue-tracker\scripts\issue.mjs"
 
 rem [test]
 set "LIBREOFFICE_WINGET_ID=TheDocumentFoundation.LibreOffice"
@@ -230,7 +233,7 @@ rem ============================================================================
 rem  node
 rem ============================================================================
 
-rem Skills (npx), global CLIs (npm) and ecc (npx) need node.
+rem Skills (npx), global CLIs (npm), the issue-tracker rule (node) and ecc (npx) need node.
 rem Lanes have no console input, so the question is asked here before they start.
 rem Declining skips only the tasks that need node (run_node_task).
 :prepare_node
@@ -541,6 +544,7 @@ rem ============================================================================
 
 rem npx skills add fetches the latest source every time, so install and update are the same command
 :lane_skills
+call :run_node_task common "skill shariest/skills" add_skill_package shariest/skills issue-tracker
 call :run_node_task common "skill anthropics/skills" add_skill_package anthropics/skills docx pdf pptx xlsx
 call :run_node_task common "skill Leonxlnx/unlazy" add_skill_package Leonxlnx/unlazy
 call :run_node_task common "skill tt-a1i/archify" add_skill_package tt-a1i/archify
@@ -549,7 +553,19 @@ call :run_node_task common "skill stablyai/orca" add_skill_package stablyai/orca
 rem Skip the dev skill that lives in the same repository
 call :run_node_task test "skill microsoft/playwright-cli" add_skill_package microsoft/playwright-cli playwright-cli
 call :run_node_task test "skill heygen-com/hyperframes" add_skill_package heygen-com/hyperframes
+rem After the issue-tracker skill is installed, its script writes the managed rule block into each agent's global instructions.
+if "%HAS_CLAUDE%"=="1" call :run_node_task common "rule issue-tracker (claude)" install_issue_tracker_rule "%CLAUDE_HOME_DIRECTORY%\CLAUDE.md"
+if "%HAS_CODEX%"=="1" call :run_node_task common "rule issue-tracker (codex)" install_issue_tracker_rule "%CODEX_HOME_DIRECTORY%\AGENTS.md"
 exit /b 0
+
+rem install_issue_tracker_rule FILE : replace only the block between the markers. Appends when missing, leaves the rest alone.
+:install_issue_tracker_rule
+if "%IS_DRY_RUN%"=="0" if not exist "%ISSUE_TRACKER_SCRIPT%" (
+  echo issue-tracker skill not found: %ISSUE_TRACKER_SCRIPT% - see the "skill shariest/skills" task log
+  exit /b 1
+)
+call :run_command node "%ISSUE_TRACKER_SCRIPT%" install-rule %1
+exit /b
 
 rem add_skill_package REPOSITORY [SKILLS...] : without skill names every skill in the repository
 rem Without -a the skills CLI links to every detected agent.

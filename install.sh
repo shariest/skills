@@ -24,7 +24,8 @@
 #   claude     ~/.claude/plugins, ~/.claude/settings.json     Claude 플러그인
 #   codex      ~/.codex/config.toml                           Codex 플러그인
 #   npm        ~/.skills (전역 CLI 설치 위치)                  playwright-cli, oh-my-codex
-#   skills     ~/.agents/.skill-lock.json                     npx skills add
+#   skills     ~/.agents/.skill-lock.json,                    npx skills add, 전역 규칙 블록(issue-tracker)
+#              ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md
 #   system     brew / apt                                     LibreOffice, 한글 폰트
 #   im-not-ai  -                                              im-not-ai (git clone 또는 pull + install.sh)
 #   shared     claude, codex, npm 레인의 대상 전부              context-mode, ouroboros
@@ -68,6 +69,7 @@ CODEX_PLUGINS=(
 
 # [common] 스킬: npx skills add <저장소> [스킬...]  스킬을 적지 않으면 저장소의 스킬 전부
 COMMON_SKILL_PACKAGES=(
+  "shariest/skills issue-tracker"
   "anthropics/skills docx pdf pptx xlsx"
   "Leonxlnx/unlazy"
   "tt-a1i/archify"
@@ -116,6 +118,10 @@ NVM_RAW_URL="https://raw.githubusercontent.com/nvm-sh/nvm"
 # 전역 CLI 설치 위치와 실행 파일 링크 위치
 CLI_PREFIX="$HOME/.skills"
 CLI_LINK_DIRECTORY="$HOME/.local/bin"
+
+# issue-tracker 스킬의 스크립트. npx skills 는 원본을 ~/.agents/skills 에 두므로(Claude 가 있으면 그 폴더가 ~/.claude/skills 로 가는 링크)
+# 어느 에이전트 구성이든 이 경로로 닿는다. 전역 지침 파일의 규칙 블록도 이 스크립트가 넣는다.
+ISSUE_TRACKER_SCRIPT="$HOME/.agents/skills/issue-tracker/scripts/issue.mjs"
 
 # ── 실행 상태 ────────────────────────────────────────────────────────────────
 
@@ -353,7 +359,7 @@ as_root() {
 
 # ── node 준비 ────────────────────────────────────────────────────────────────
 
-# 스킬(npx), 전역 CLI(npm), ecc(npx)는 node 가 있어야 한다.
+# 스킬(npx), 전역 CLI(npm), issue-tracker 규칙(node), ecc(npx)는 node 가 있어야 한다.
 # 레인에서는 표준 입력이 없어 물을 수 없으므로 레인을 띄우기 전에 여기서 묻고 설치한다.
 # 설치하지 않으면 node 를 쓰는 작업만 건너뛴다(run_node_task).
 prepare_node() {
@@ -716,6 +722,34 @@ lane_skills() {
   for package in "${TEST_SKILL_PACKAGES[@]}"; do
     run_node_task test "skill ${package%% *}" add_skill_package "$package"
   done
+  # issue-tracker 스킬이 깔린 뒤, 그 스크립트로 에이전트 전역 지침 파일에 규칙 블록을 넣는다(마커 사이만 교체).
+  if [ "$HAS_CLAUDE" = true ]; then
+    run_node_task common "rule issue-tracker (claude)" install_issue_tracker_rule "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/CLAUDE.md"
+  fi
+  if [ "$HAS_CODEX" = true ]; then
+    run_node_task common "rule issue-tracker (codex)" install_issue_tracker_rule "${CODEX_HOME:-$HOME/.codex}/AGENTS.md"
+  fi
+}
+
+# install_issue_tracker_rule <지침 파일> : 마커 사이 블록만 최신으로 바꾼다. 블록이 없으면 끝에 덧붙이고, 마커 밖은 건드리지 않는다.
+install_issue_tracker_rule() {
+  local file="$1" output
+  echo "+ node $ISSUE_TRACKER_SCRIPT install-rule $file"
+  if [ "$IS_DRY_RUN" = true ]; then
+    return 0
+  fi
+  if [ ! -f "$ISSUE_TRACKER_SCRIPT" ]; then
+    echo "issue-tracker 스킬이 없다: $ISSUE_TRACKER_SCRIPT (skill shariest/skills 작업 로그를 본다)"
+    return 1
+  fi
+  output="$(node "$ISSUE_TRACKER_SCRIPT" install-rule "$file")" || return 1
+  echo "$output"
+  case "$output" in
+    unchanged:*)
+      SKIP_REASON="이미 최신"
+      return "$SKIPPED"
+      ;;
+  esac
 }
 
 # add_skill_package "<저장소> [스킬...]"
